@@ -1,0 +1,531 @@
+// @ts-check
+
+import {
+  createCompletedToolCard,
+  createRunningToolCard,
+  escapeHtml,
+  formatTime,
+  parseStreamEvents,
+  renderMarkdown,
+  updateCompletedToolCard,
+} from "./chat-common.js";
+
+/**
+ * Golem Knowledge Assistant Web Client
+ * Interacts directly with Golem HTTP endpoints on the same origin.
+ */
+
+// State
+let currentSessionId = localStorage.getItem("golem_kgs_sessionId") || "default";
+let isSending = false;
+let currentEventSource = null;
+
+// DOM Elements
+const sessionIdInput = /** @type {HTMLInputElement} */ (document.getElementById("session-id"));
+const messagesContainer = document.getElementById("messages-container");
+const welcomeMessage = document.getElementById("welcome-message");
+const chatForm = document.getElementById("chat-form");
+const messageInput = /** @type {HTMLTextAreaElement} */ (document.getElementById("message-input"));
+const sendBtn = /** @type {HTMLButtonElement} */ (document.getElementById("send-btn"));
+const clearBtn = /** @type {HTMLButtonElement} */ (document.getElementById("clear-btn"));
+const statusBadge = document.getElementById("agent-status");
+const overviewContainer = document.getElementById("overview-container");
+const entitiesContainer = document.getElementById("entities-container");
+
+// Initialize
+sessionIdInput.value = currentSessionId;
+
+sessionIdInput.addEventListener("change", () => {
+  const newId = sessionIdInput.value.trim() || "default";
+  if (newId !== currentSessionId) {
+    currentSessionId = newId;
+    localStorage.setItem("golem_kgs_sessionId", currentSessionId);
+    if (currentEventSource) {
+      currentEventSource.close();
+      currentEventSource = null;
+    }
+    loadHistory();
+  }
+});
+
+// Auto-grow textarea
+messageInput.addEventListener("input", () => {
+  messageInput.style.height = "auto";
+  messageInput.style.height = Math.min(messageInput.scrollHeight, 150) + "px";
+});
+
+// Enter to send, Shift+Enter for newline
+messageInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    chatForm.dispatchEvent(new Event("submit"));
+  }
+});
+
+// Handle chips & quick action clicks
+document.addEventListener("click", (e) => {
+  const target = /** @type {HTMLElement} */ (e.target);
+  const promptEl = target.closest("[data-prompt]");
+  const prompt = promptEl?.getAttribute("data-prompt");
+  if (prompt && !isSending) {
+    messageInput.value = prompt;
+    messageInput.style.height = "auto";
+    chatForm.dispatchEvent(new Event("submit"));
+  }
+});
+
+// Clear history
+clearBtn.addEventListener("click", async () => {
+  if (isSending) return;
+  if (!confirm(`Clear all conversation history for session "${currentSessionId}"?`)) return;
+
+  try {
+    setStatus("busy", "Clearing...");
+    const res = await fetch(
+      `/api/assistant/${encodeURIComponent(currentSessionId)}/clear-history`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    messagesContainer.innerHTML = "";
+    if (welcomeMessage) {
+      messagesContainer.appendChild(welcomeMessage);
+      welcomeMessage.style.display = "block";
+    }
+    setStatus("ready", "Ready");
+  } catch (err) {
+    console.error("Failed to clear history:", err);
+    alert("Failed to clear history: " + err.message);
+    setStatus("error", "Error");
+  }
+});
+
+// Handle form submit
+chatForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = messageInput.value.trim();
+  if (!text || isSending) return;
+
+  const now = new Date().toISOString();
+
+  if (welcomeMessage) welcomeMessage.style.display = "none";
+  appendUserMessage(text, now);
+  messageInput.value = "";
+  messageInput.style.height = "auto";
+
+  await sendMessage(text);
+});
+
+function setStatus(type, text) {
+  if (!statusBadge) return;
+  statusBadge.className = `status-badge status-${type}`;
+  statusBadge.textContent = text;
+}
+
+function appendUserMessage(text, timestamp) {
+  const row = document.createElement("div");
+  row.className = "message-row user";
+  const timeStr = formatTime(timestamp);
+  const cleanText = text.trim();
+  row.innerHTML = `
+    <div class="message-content">
+      <div class="message-bubble-header">
+        <span class="message-time">${escapeHtml(timeStr)}</span>
+        <button class="action-btn reuse-btn" type="button" title="Reuse this message in input">
+          <span class="action-icon">🔄</span> Reuse
+        </button>
+      </div>
+      <div class="user-text">${escapeHtml(cleanText)}</div>
+    </div>
+    <div class="message-avatar">👤</div>
+  `;
+  messagesContainer.appendChild(row);
+  scrollToBottom();
+
+  const reuseBtn = row.querySelector(".reuse-btn");
+  if (reuseBtn) {
+    reuseBtn.addEventListener("click", () => {
+      messageInput.value = cleanText;
+      messageInput.style.height = "auto";
+      messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + "px";
+      messageInput.focus();
+      messageInput.scrollIntoView({ behavior: "smooth" });
+    });
+  }
+}
+
+let lastUserMessage = "";
+
+function createAssistantBubble(promptText, timestamp) {
+  const row = document.createElement("div");
+  row.className = "message-row assistant";
+  const timeStr = formatTime(timestamp);
+  row.innerHTML = `
+    <div class="message-avatar">🧠</div>
+    <div class="message-content">
+      <div class="message-bubble-header">
+        <span class="message-time">${escapeHtml(timeStr)}</span>
+        <div class="message-actions" style="display: none;">
+          <button class="action-btn retry-btn" type="button" title="Retry sending this message">
+            <span class="action-icon">🔄</span> Retry
+          </button>
+        </div>
+      </div>
+      <div class="text-content markdown-body"></div>
+      <span class="cursor-blink"></span>
+      <details class="tools-details" open style="display: none;">
+        <summary class="tools-summary">
+          <span class="tools-summary-title">🛠️ Tool Activity (<span class="tools-count">0</span>)</span>
+          <span class="tools-toggle-icon">▾</span>
+        </summary>
+        <div class="tool-cards-container"></div>
+      </details>
+    </div>
+  `;
+  messagesContainer.appendChild(row);
+  scrollToBottom();
+
+  const toolCardsContainer = row.querySelector(".tool-cards-container");
+  const toolsDetails = row.querySelector(".tools-details");
+  const toolsCount = row.querySelector(".tools-count");
+  const textContent = row.querySelector(".text-content");
+  const cursor = row.querySelector(".cursor-blink");
+  const messageActions = row.querySelector(".message-actions");
+  const retryBtn = row.querySelector(".retry-btn");
+
+  const bubble = {
+    row,
+    toolCardsContainer,
+    toolsDetails,
+    toolsCount,
+    textContent,
+    cursor,
+    messageActions,
+    retryBtn,
+    toolCards: new Map(),
+    prompt: promptText || lastUserMessage,
+    rawText: "",
+    setText(text) {
+      bubble.rawText = text || "";
+      if (textContent) textContent.innerHTML = renderMarkdown(bubble.rawText);
+      scrollToBottom();
+    },
+    appendText(chunk) {
+      bubble.rawText += chunk || "";
+      if (textContent) textContent.innerHTML = renderMarkdown(bubble.rawText);
+      scrollToBottom();
+    },
+    updateToolCount() {
+      const count = toolCardsContainer.children.length;
+      if (toolsCount) toolsCount.textContent = String(count);
+      if (toolsDetails) toolsDetails.style.display = count > 0 ? "block" : "none";
+    },
+    showRetry() {
+      row.classList.add("error");
+      if (messageActions) messageActions.style.display = "flex";
+    },
+  };
+
+  if (retryBtn) {
+    retryBtn.addEventListener("click", () => {
+      if (isSending) return;
+      const targetPrompt = bubble.prompt || lastUserMessage;
+      if (!targetPrompt) return;
+      row.remove();
+      sendMessage(targetPrompt);
+    });
+  }
+
+  return bubble;
+}
+
+/**
+ * Sends a message via Durable Streams SSE with fallback to synchronous POST.
+ * @param {string} message
+ */
+async function sendMessage(message) {
+  lastUserMessage = message;
+  isSending = true;
+  sendBtn.disabled = true;
+  setStatus("busy", "Thinking...");
+
+  const now = new Date().toISOString();
+  const bubble = createAssistantBubble(message, now);
+  let receivedAnyText = false;
+
+  try {
+    const sessionRes = await fetch(
+      `/api/assistant/${encodeURIComponent(currentSessionId)}/chat-stream`,
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Stream-TTL": "300",
+        },
+        body: JSON.stringify({ message }),
+      },
+    );
+
+    if (!sessionRes.ok) {
+      throw new Error(`Stream session init failed with status ${sessionRes.status}`);
+    }
+
+    let sessionPath = sessionRes.headers.get("Location");
+    if (!sessionPath) {
+      throw new Error("Missing Location header in stream response");
+    }
+
+    if (sessionPath.startsWith("http://") || sessionPath.startsWith("https://")) {
+      sessionPath = new URL(sessionPath).pathname;
+    }
+
+    const slotUrl = `${sessionPath}/streams/%24result?live=sse&offset=-1`;
+    await new Promise((resolve, reject) => {
+      const es = new EventSource(slotUrl);
+      currentEventSource = es;
+
+      const handleData = (event) => {
+        const events = parseStreamEvents(event.data);
+        for (const { tag, payload } of events) {
+          if (tag === "text_delta") {
+            receivedAnyText = true;
+            bubble.appendText(payload.delta || payload.content || "");
+          } else if (tag === "tool_start") {
+            const tc = payload.toolCall || payload.tool_call;
+            if (tc) {
+              const card = createRunningToolCard(tc);
+              bubble.toolCardsContainer.appendChild(card);
+              bubble.toolCards.set(tc.id, card);
+              bubble.updateToolCount();
+              scrollToBottom();
+            }
+          } else if (tag === "tool_result") {
+            const tc = payload.toolCall || payload.tool_call;
+            if (tc && bubble.toolCards.has(tc.id)) {
+              const card = bubble.toolCards.get(tc.id);
+              updateCompletedToolCard(card, tc);
+              scrollToBottom();
+            }
+          } else if (tag === "done") {
+            es.close();
+            currentEventSource = null;
+            resolve(undefined);
+          } else if (tag === "error") {
+            es.close();
+            currentEventSource = null;
+            const errMsg =
+              payload.content || payload.error || "An error occurred with the AI assistant.";
+            bubble.setText(errMsg);
+            bubble.row.classList.add("error");
+            bubble.showRetry();
+            resolve(undefined);
+          }
+        }
+      };
+
+      es.addEventListener("data", handleData);
+      es.addEventListener("message", handleData);
+
+      es.addEventListener("control", (event) => {
+        try {
+          const ctrl = JSON.parse(event.data);
+          if (ctrl?.streamClosed) {
+            es.close();
+            currentEventSource = null;
+            resolve(undefined);
+          }
+        } catch {
+          // Ignore control parse errors
+        }
+      });
+
+      es.onerror = (err) => {
+        es.close();
+        currentEventSource = null;
+        if (receivedAnyText) {
+          resolve(undefined);
+        } else {
+          reject(err);
+        }
+      };
+    });
+  } catch (streamErr) {
+    console.warn("Streaming unavailable or interrupted, falling back to sync chat:", streamErr);
+
+    try {
+      const syncRes = await fetch(
+        `/api/assistant/${encodeURIComponent(currentSessionId)}/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message }),
+        },
+      );
+
+      if (!syncRes.ok) {
+        throw new Error(`Sync chat failed: ${syncRes.status} ${syncRes.statusText}`);
+      }
+
+      const syncData = await syncRes.json();
+      bubble.setText(syncData.reply || "");
+
+      const toolCalls =
+        syncData.toolCalls ||
+        syncData.tool_calls ||
+        syncData.toolCallsUsed ||
+        syncData.tool_calls_used;
+      if (Array.isArray(toolCalls)) {
+        for (const tc of toolCalls) {
+          bubble.toolCardsContainer.appendChild(createCompletedToolCard(tc));
+        }
+        bubble.updateToolCount();
+      }
+    } catch (fallbackErr) {
+      console.error("Chat request failed:", fallbackErr);
+      bubble.setText(`Error: ${fallbackErr.message}`);
+      bubble.showRetry();
+    }
+  } finally {
+    if (bubble.cursor) bubble.cursor.remove();
+    if (bubble.row.classList.contains("error")) {
+      bubble.showRetry();
+    }
+    isSending = false;
+    sendBtn.disabled = false;
+    setStatus(
+      bubble.row.classList.contains("error") ? "error" : "ready",
+      bubble.row.classList.contains("error") ? "Error" : "Ready",
+    );
+  }
+}
+
+/**
+ * Loads conversation history for the current session.
+ */
+async function loadHistory() {
+  try {
+    const res = await fetch(`/api/assistant/${encodeURIComponent(currentSessionId)}/history`);
+    if (!res.ok) return;
+
+    const history = await res.json();
+    if (!Array.isArray(history) || history.length === 0) {
+      messagesContainer.innerHTML = "";
+      if (welcomeMessage) {
+        messagesContainer.appendChild(welcomeMessage);
+        welcomeMessage.style.display = "block";
+      }
+      return;
+    }
+
+    if (welcomeMessage) welcomeMessage.style.display = "none";
+    messagesContainer.innerHTML = "";
+
+    let lastPrompt = "";
+    for (const msg of history) {
+      const role = String(msg.role || "").toLowerCase();
+      if (role === "user") {
+        lastPrompt = msg.content;
+        appendUserMessage(msg.content, msg.timestamp);
+      } else if (role === "assistant") {
+        const bubble = createAssistantBubble(lastPrompt, msg.timestamp);
+        bubble.setText(msg.content || "");
+        if (bubble.cursor) bubble.cursor.remove();
+        if (msg.type === "error") {
+          bubble.row.classList.add("error");
+          bubble.showRetry();
+        }
+
+        const toolCalls =
+          msg.toolCalls || msg.tool_calls || msg.tool_calls_used || msg.toolCallsUsed;
+        if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+          for (const tc of toolCalls) {
+            bubble.toolCardsContainer.appendChild(createCompletedToolCard(tc));
+          }
+          bubble.updateToolCount();
+          if (bubble.toolsDetails) bubble.toolsDetails.open = false;
+        }
+      }
+    }
+    scrollToBottom();
+  } catch (err) {
+    console.warn("Could not load history:", err);
+  }
+}
+
+/**
+ * Loads knowledge base overview statistics for the sidebar.
+ */
+async function loadOverview() {
+  if (!overviewContainer) return;
+  try {
+    const res = await fetch("/api/knowledge/overview");
+    if (!res.ok) {
+      overviewContainer.innerHTML = '<p class="empty-state">Overview unavailable.</p>';
+      return;
+    }
+    const data = await res.json();
+    overviewContainer.innerHTML = `
+      <div class="rec-card" data-prompt="Summarize what is in the knowledge base.">
+        <div class="rec-card-title">📄 ${escapeHtml(String(data.documents ?? 0))} Documents · 🧩 ${escapeHtml(String(data.chunks ?? 0))} Chunks</div>
+        <div class="rec-card-brand">🏷️ ${escapeHtml(String(data.entities ?? 0))} Entities · 🔗 ${escapeHtml(String(data.relationships ?? 0))} Relations</div>
+      </div>
+    `;
+  } catch (err) {
+    console.warn("Could not load overview:", err);
+    overviewContainer.innerHTML = '<p class="empty-state">Overview unavailable.</p>';
+  }
+}
+
+/**
+ * Loads top connected entities for the sidebar.
+ */
+async function loadTopEntities() {
+  if (!entitiesContainer) return;
+  try {
+    const res = await fetch("/api/knowledge/entities/top", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: 6 }),
+    });
+    if (!res.ok) {
+      entitiesContainer.innerHTML = '<p class="empty-state">No entities available.</p>';
+      return;
+    }
+    const data = await res.json();
+    const entities = data?.entities;
+    if (Array.isArray(entities) && entities.length > 0) {
+      entitiesContainer.innerHTML = "";
+      for (const ent of entities) {
+        const card = document.createElement("div");
+        card.className = "rec-card";
+        card.setAttribute(
+          "data-prompt",
+          `Tell me about "${ent.name}" and show its neighborhood in the knowledge graph.`,
+        );
+        card.innerHTML = `
+          <div class="rec-card-title">${escapeHtml(ent.name || ent.id)}</div>
+          <div class="rec-card-brand">${escapeHtml(ent.entityType || "Entity")}</div>
+        `;
+        entitiesContainer.appendChild(card);
+      }
+    } else {
+      entitiesContainer.innerHTML = '<p class="empty-state">No entities indexed yet.</p>';
+    }
+  } catch (err) {
+    console.warn("Could not load top entities:", err);
+    entitiesContainer.innerHTML = '<p class="empty-state">No entities available.</p>';
+  }
+}
+
+function scrollToBottom() {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+
+// Initial load
+loadHistory();
+loadOverview();
+loadTopEntities();

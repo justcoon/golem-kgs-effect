@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Golem Knowledge Assistant</title>
+    <link rel="stylesheet" href="/assistant/assets/assistant.css" />
+    <script type="module" src="/assistant/assets/assistant.js?v=1"></script>
+  </head>
+  <body>
+    <div class="app-layout">
+      <!-- Header -->
+      <header class="app-header">
+        <div class="header-brand">
+          <div class="brand-icon">🧠</div>
+          <div>
+            <h1>Knowledge Assistant</h1>
+            <p class="subtitle">Autonomous KGS Agent · Powered by Golem &amp; Effect</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <div class="user-control">
+            <label for="session-id">Session ID:</label>
+            <input
+              id="session-id"
+              type="text"
+              value="default"
+              title="Conversation session identifier"
+              spellcheck="false"
+            />
+          </div>
+          <button id="clear-btn" class="btn btn-outline" title="Reset conversation history">
+            Clear History
+          </button>
+          <span id="agent-status" class="status-badge status-ready" role="status">Ready</span>
+        </div>
+      </header>
+
+      <!-- Main Container -->
+      <div class="main-container">
+        <!-- Chat Panel -->
+        <main class="chat-panel">
+          <div id="messages-container" class="messages-container" aria-live="polite">
+            <div id="welcome-message" class="welcome-box">
+              <div class="welcome-icon">✨</div>
+              <h2>Welcome to the Knowledge Graph Assistant</h2>
+              <p>
+                Ask questions about your ingested documents, explore entities and relationships, or
+                trace multi-hop paths across the knowledge graph.
+              </p>
+              <div class="suggestion-chips">
+                <button
+                  class="chip"
+                  data-prompt="Give me an overview of what is currently in the knowledge base."
+                >
+                  📊 Knowledge overview
+                </button>
+                <button
+                  class="chip"
+                  data-prompt="What are the top connected entities in the knowledge graph?"
+                >
+                  🕸️ Top entities
+                </button>
+                <button
+                  class="chip"
+                  data-prompt="Search the knowledge base for Golem and summarize key concepts."
+                >
+                  🔍 Search Golem docs
+                </button>
+                <button
+                  class="chip"
+                  data-prompt="How does durable execution work according to the ingested documents?"
+                >
+                  💡 Ask GraphRAG
+                </button>
+              </div>
+            </div>
+            <!-- Messages rendered dynamically here -->
+          </div>
+
+          <!-- Input Bar -->
+          <footer class="input-panel">
+            <form id="chat-form" class="chat-form">
+              <textarea
+                id="message-input"
+                placeholder="Ask about documents, entities, or relationships... (Enter to send, Shift+Enter for newline)"
+                rows="1"
+                required
+              ></textarea>
+              <button id="send-btn" type="submit" class="btn btn-primary">
+                <span>Send</span>
+                <span class="send-icon">↑</span>
+              </button>
+            </form>
+          </footer>
+        </main>
+
+        <!-- Sidebar (Overview & Top Entities) -->
+        <aside class="sidebar-panel">
+          <section class="sidebar-section">
+            <h3>Quick Actions</h3>
+            <div class="quick-action-list">
+              <button
+                class="action-btn"
+                data-prompt="Show the knowledge base overview statistics."
+              >
+                📈 Knowledge Base Stats
+              </button>
+              <button
+                class="action-btn"
+                data-prompt="List the top 10 most connected entities."
+              >
+                🏷️ Top Graph Hubs
+              </button>
+              <button
+                class="action-btn"
+                data-prompt="Search for Effect-TS and show its neighborhood."
+              >
+                🔗 Explore Neighborhood
+              </button>
+            </div>
+          </section>
+
+          <section class="sidebar-section">
+            <h3>Knowledge Base</h3>
+            <div id="overview-container" class="recommendations-list">
+              <p class="empty-state">Loading overview...</p>
+            </div>
+          </section>
+
+          <section class="sidebar-section">
+            <h3>Top Entities</h3>
+            <div id="entities-container" class="recommendations-list">
+              <p class="empty-state">Loading top entities...</p>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>

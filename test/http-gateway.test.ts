@@ -58,12 +58,20 @@ describe("Phase 6: Golem Native HTTP Gateway & Agent Mounts", () => {
         "WebIngestorTaskAgent must be deployed",
       );
       assert.ok(
+        manifestContent.includes("KnowledgeAssistantAgent:"),
+        "KnowledgeAssistantAgent must be deployed",
+      );
+      assert.ok(
+        manifestContent.includes("WebAssistant:"),
+        "WebAssistant must be deployed",
+      );
+      assert.ok(
         !manifestContent.includes("Counter:"),
         "Counter must not be deployed",
       );
     });
 
-    it("should correctly configure mcp.deployments.local with domain localhost:9007 and KnowledgeAccessAgent", () => {
+    it("should correctly configure mcp.deployments.local with domain localhost:9007 and knowledge-tools", () => {
       const manifestPath = path.resolve(process.cwd(), "golem.yaml");
       const manifestContent = fs.readFileSync(manifestPath, "utf-8");
 
@@ -78,8 +86,8 @@ describe("Phase 6: Golem Native HTTP Gateway & Agent Mounts", () => {
       );
       const mcpSection = manifestContent.split("mcp:")[1] ?? "";
       assert.ok(
-        mcpSection.includes("KnowledgeAccessAgent:"),
-        "KnowledgeAccessAgent must be configured under mcp deployments",
+        mcpSection.includes("knowledge-tools:"),
+        "knowledge-tools must be configured under mcp deployments",
       );
     });
   });

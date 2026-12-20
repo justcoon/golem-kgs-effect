@@ -12,8 +12,11 @@
     "test:e2e": "tsx --test test/e2e/full-pipeline.e2e.test.ts"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "^1.4.0",
+    "@earendil-works/pi-ai": "^1.4.0",
     "@effect/ai-openai": "4.0.0",
-    "@golemcloud/effect-golem": "2.0.1",
+    "@golemcloud/effect-golem": "2.0.5",
+    "@sinclair/typebox": "^0.34.52",
     "effect": "4.0.0",
     "node-html-markdown": "^2.0.0"
   },

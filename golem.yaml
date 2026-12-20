@@ -78,9 +78,33 @@ components:
   golem-kgs-effect:effect-main:
     dir: ""
     templates: effect
+    initialCard:
+      lowerBound:
+        positive:
+          - "filesystem(?agent) @ ?agent : * : /**"
+          - "network() @ ?agent : * : *"
+          - "env(?agent) @ ?agent : * : *"
+          - "oplog(?agent) @ ?agent : * : *"
+          - "config(?agent) @ ?agent : * : *"
+          - "secret(?env) @ ?agent : * : *"
+          - "agent(?env/*/*) @ ?agent : * : *"
+          - "environment(?env) @ ?agent : * : *"
+          - "component(?component) @ ?agent : * : *"
+          - "tool(?env/*/*) @ ?agent : * : *"
+          - "kv(?env) @ ?agent : * : *.**"
+          - "blob(?env) @ ?agent : * : *.**"
+          - "rdbms(?env) @ ?agent : * : *.*.*"
+          - "rdbms(?env) @ ?agent : unanalyzed : database(golem_kg)"
+          - "card(?account) @ ?agent : * : *"
+        negative: []
+      upperBound:
+        positive: []
+        negative: []
+    tools:
+      knowledge-tools: {}
     plugins:
       - name: golem-otlp-exporter
-        version: "1.5.8"
+        version: "1.5.9"
         parameters:
           endpoint: "{{ OTLP_ENDPOINT }}"
           signals: "traces,logs,metrics"
@@ -207,30 +231,47 @@ components:
           - "These"
           - "Those"
 
+tools:
+  knowledge-tools:
+    component: golem-kgs-effect:effect-main
+
+agents:
+  WebAssistant:
+    files:
+      - sourcePath: ./web/
+        targetPath: /web/
+        permissions: read-only
+
 httpApi:
   deployments:
     local:
       - domain: localhost:9006
         agents:
           KnowledgeAccessAgent: {}
+          KnowledgeAssistantAgent: {}
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
+          WebAssistant: {}
     test:
       - domain: localhost:9006
         agents:
           KnowledgeAccessAgent: {}
+          KnowledgeAssistantAgent: {}
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
+          WebAssistant: {}
 
 mcp:
   deployments:
     local:
       - domain: localhost:9007
-        agents:
-          KnowledgeAccessAgent: {}
+        tools:
+          knowledge-tools:
+            ownerComponent: golem-kgs-effect:effect-main
     test:
       - domain: localhost:9007
-        agents:
-          KnowledgeAccessAgent: {}
+        tools:
+          knowledge-tools:
+            ownerComponent: golem-kgs-effect:effect-main
 
 
