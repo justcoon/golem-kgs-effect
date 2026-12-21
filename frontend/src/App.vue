@@ -2,13 +2,14 @@
 import { ref, onMounted } from 'vue';
 import { ApiService } from './services/api';
 import AskView from './views/AskView.vue';
+import AssistantView from './views/AssistantView.vue';
 import SearchView from './views/SearchView.vue';
 import GraphView from './views/GraphView.vue';
 import DocumentModal from './components/DocumentModal.vue';
 import EntityDrawer from './components/EntityDrawer.vue';
 import type { KnowledgeBaseOverview, DocumentResult, EntityResult } from './types/api';
 
-type Tab = 'ask' | 'search' | 'graph';
+type Tab = 'ask' | 'assistant' | 'search' | 'graph';
 
 const activeTab = ref<Tab>('ask');
 const overview = ref<KnowledgeBaseOverview | null>(null);
@@ -154,6 +155,14 @@ onMounted(() => {
         </button>
         <button
           class="tab-link"
+          :class="{ active: activeTab === 'assistant' }"
+          @click="activeTab = 'assistant'"
+        >
+          <span class="tab-icon">🧠</span>
+          <span>AI Assistant</span>
+        </button>
+        <button
+          class="tab-link"
           :class="{ active: activeTab === 'search' }"
           @click="activeTab = 'search'"
         >
@@ -180,6 +189,8 @@ onMounted(() => {
           @inspect-entity="inspectEntity"
           @explore-neighborhood="onExploreFromDrawer"
         />
+
+        <AssistantView v-else-if="activeTab === 'assistant'" />
 
         <SearchView
           v-else-if="activeTab === 'search'"

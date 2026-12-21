@@ -125,3 +125,65 @@ export interface GraphRAGContextBundle {
     retrievalDurationMs: number;
   };
 }
+
+export interface ToolCallRecord {
+  id: string;
+  toolName: string;
+  arguments: string;
+  result: string;
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  toolCalls?: ToolCallRecord[];
+  timestamp: string;
+  type?: 'ok' | 'error';
+}
+
+export interface TextDeltaChunk {
+  _tag: 'text_delta';
+  content: string;
+}
+
+export interface ToolStartChunk {
+  _tag: 'tool_start';
+  content: string;
+  toolCall: ToolCallRecord;
+}
+
+export interface ToolResultChunk {
+  _tag: 'tool_result';
+  content: string;
+  toolCall: ToolCallRecord;
+}
+
+export interface DoneChunk {
+  _tag: 'done';
+  content: string;
+}
+
+export interface ErrorChunk {
+  _tag: 'error';
+  content: string;
+}
+
+export type ChatChunk =
+  | TextDeltaChunk
+  | ToolStartChunk
+  | ToolResultChunk
+  | DoneChunk
+  | ErrorChunk;
+
+export interface ChatResponse {
+  reply: string;
+  toolCallsUsed: ToolCallRecord[];
+  type?: 'ok' | 'error';
+}
+
+export interface ActiveToolStatus {
+  id: string;
+  name: string;
+  status: 'running' | 'completed' | 'error';
+  summary?: string;
+}

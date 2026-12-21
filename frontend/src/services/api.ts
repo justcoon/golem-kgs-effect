@@ -2,16 +2,52 @@ import type {
   KnowledgeBaseOverview,
   SearchResponse,
   SearchType,
+  SearchResultItem,
   AnswerResponse,
   EntityResult,
   EntitySearchResponse,
+  EdgeResult,
   DocumentResult,
   DocumentSummary,
   NeighborhoodResponse,
   PathFindingResult,
+  ChatMessage,
+  ChatResponse,
+  ChatChunk,
 } from '../types/api';
 
 const API_BASE_URL = '/api/knowledge';
+const ASSISTANT_BASE_URL = '/api/assistant';
+
+function normalizeChatChunk(raw: unknown): ChatChunk | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj._tag === 'string') {
+    return obj as unknown as ChatChunk;
+  }
+
+  if (typeof obj.type === 'string') {
+    return { ...obj, _tag: obj.type } as unknown as ChatChunk;
+  }
+
+  const keys = Object.keys(obj);
+  if (keys.length === 1) {
+    const tag = keys[0];
+    if (
+      tag &&
+      ['text_delta', 'tool_start', 'tool_result', 'done', 'error'].includes(tag)
+    ) {
+      const payload = obj[tag];
+      if (typeof payload === 'object' && payload !== null) {
+        return { _tag: tag, ...(payload as Record<string, unknown>) } as ChatChunk;
+      }
+      return { _tag: tag, content: String(payload ?? '') } as ChatChunk;
+    }
+  }
+
+  return null;
+}
 
 function parseJsonField<T>(val: unknown, fallback: T): T {
   if (typeof val === 'string') {
@@ -259,5 +295,163 @@ export const ApiService = {
       })),
       entities: (res.entities || []).map(normalizeEntity),
     };
+  },
+
+  async getAssistantHistory(sessionId: string): Promise<ChatMessage[]> {
+    const response = await fetch(
+      `${ASSISTANT_BASE_URL}/${encodeURIComponent(sessionId)}/history`,
+    );
+    return handleResponse<ChatMessage[]>(response);
+  },
+
+  async clearAssistantHistory(sessionId: string): Promise<void> {
+    const response = await fetch(
+      `${ASSISTANT_BASE_URL}/${encodeURIComponent(sessionId)}/clear-history`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+  },
+
+  async chatWithAssistant(
+    sessionId: string,
+    message: string,
+  ): Promise<ChatResponse> {
+    const response = await fetch(
+      `${ASSISTANT_BASE_URL}/${encodeURIComponent(sessionId)}/chat`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message }),
+      },
+    );
+    return handleResponse<ChatResponse>(response);
+  },
+
+  async streamChatWithAssistant(
+    sessionId: string,
+    message: string,
+    onChunk: (chunk: ChatChunk) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) return;
+
+    const putResponse = await fetch(
+      `${ASSISTANT_BASE_URL}/${encodeURIComponent(sessionId)}/chat-stream`,
+      {
+        method: 'PUT',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'Stream-TTL': '300',
+        },
+        body: JSON.stringify({ message }),
+      },
+    );
+
+    if (!putResponse.ok) {
+      throw new Error(
+        `Failed to create stream session: ${putResponse.status} ${putResponse.statusText}`,
+      );
+    }
+
+    const location = putResponse.headers.get('Location');
+    if (!location) {
+      throw new Error('Missing Location header from stream session creation');
+    }
+
+    let sessionPath = location;
+    try {
+      if (
+        sessionPath.startsWith('http://') ||
+        sessionPath.startsWith('https://')
+      ) {
+        sessionPath = new URL(sessionPath).pathname;
+      }
+    } catch {
+      // keep raw path
+    }
+
+    const slotUrl = `${sessionPath}/streams/%24result?live=sse&offset=-1`;
+
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        fetch(sessionPath, { method: 'DELETE' }).catch(() => {});
+        resolve();
+        return;
+      }
+
+      const eventSource = new EventSource(slotUrl);
+      let isClosed = false;
+
+      const cleanup = () => {
+        if (isClosed) return;
+        isClosed = true;
+        eventSource.close();
+        fetch(sessionPath, { method: 'DELETE' }).catch(() => {});
+      };
+
+      signal?.addEventListener('abort', () => {
+        cleanup();
+        resolve();
+      });
+
+      const handleData = (event: MessageEvent) => {
+        try {
+          const data = JSON.parse(event.data);
+          const processItem = (item: unknown) => {
+            const chunk = normalizeChatChunk(item);
+            if (chunk) {
+              onChunk(chunk);
+              if (chunk._tag === 'done') {
+                cleanup();
+                resolve();
+                return true;
+              }
+            }
+            return false;
+          };
+
+          if (Array.isArray(data)) {
+            for (const item of data) {
+              if (processItem(item)) return;
+            }
+          } else if (data && typeof data === 'object') {
+            processItem(data);
+          }
+        } catch (err) {
+          console.warn('Failed to parse SSE update:', err);
+        }
+      };
+
+      eventSource.addEventListener('data', handleData as EventListener);
+      eventSource.addEventListener('message', handleData as EventListener);
+      eventSource.onmessage = handleData;
+
+      eventSource.addEventListener('control', (event: Event) => {
+        try {
+          const msgEvent = event as MessageEvent;
+          const control = JSON.parse(msgEvent.data);
+          if (control?.streamClosed) {
+            cleanup();
+            resolve();
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      eventSource.onerror = (err) => {
+        if (eventSource.readyState === EventSource.CLOSED || !isClosed) {
+          cleanup();
+          reject(err);
+        }
+      };
+    });
   },
 };
