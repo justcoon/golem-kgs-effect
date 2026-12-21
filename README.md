@@ -21,19 +21,28 @@ flowchart TD
         GW["Golem HTTP Gateway<br/>(Domain & Route Mounts on :9006)"]
         MCPGW["Golem MCP Gateway<br/>(Streamable HTTP on :9007)"]
 
-        subgraph Agents["Agents"]
+        subgraph Agents["Agents & Tools"]
             S3Worker["S3IngestorTaskAgent<br/>(Durable Autonomous Worker by Resource)"]
             WebWorker["WebIngestorTaskAgent<br/>(Durable Autonomous Worker by Resource)"]
             Access["KnowledgeAccessAgent<br/>(Ephemeral Query & GraphRAG Gateway)"]
+            Assistant["KnowledgeAssistantAgent<br/>(Durable Conversational Pi Agent)"]
+            Tools["knowledge-tools<br/>(Public Golem Tools)"]
+            WebUI["WebAssistant<br/>(Static Chat UI at /assistant)"]
         end
     end
 
-    Client -->|HTTP REST| GW
+    Client -->|HTTP REST / SSE| GW
     MCPClient -->|Streamable HTTP /mcp| MCPGW
-    MCPGW --> Access
+    MCPGW --> Tools
+    Tools -->|RPC| Access
     GW --> Access
+    GW --> Assistant
+    GW --> WebUI
     GW --> S3Worker
     GW --> WebWorker
+
+    Assistant -->|Pi Agent Tool Calls| Tools
+    Assistant -->|"LLM Streaming / Chat"| LLM
 
     S3Worker -->|"Self-Scheduling via Host Timers"| S3Worker
     S3Worker -->|"Read Objects"| S3
@@ -167,7 +176,7 @@ The PostgreSQL storage layer enforces strict relational integrity, vector simila
 
 ## Agents & Core Architecture
 
-The system is organized into three specialized Golem agents:
+The system is organized into four specialized Golem agents, public Golem tools, and a built-in web UI:
 
 ### 1. `S3IngestorTaskAgent` (Durable)
 
@@ -179,7 +188,15 @@ Dedicated worker agent executing the ETL pipeline for public web targets and doc
 
 ### 3. `KnowledgeAccessAgent` (Ephemeral / Stateless)
 
-High-throughput query and retrieval interface exposing GraphRAG question answering, hybrid vector/keyword search (RRF), entity resolution, topological neighborhood exploration, and shortest-path graph traversal. Configured with `mode: "ephemeral"` for concurrent, stateless execution. Also serves as the Model Context Protocol (MCP) server.
+High-throughput query and retrieval interface exposing GraphRAG question answering, hybrid vector/keyword search (RRF), entity resolution, topological neighborhood exploration, and shortest-path graph traversal. Configured with `mode: "ephemeral"` for concurrent, stateless execution.
+
+### 4. `KnowledgeAssistantAgent` (Durable) & `knowledge-tools`
+
+Durable, snapshotted conversational AI assistant powered by the Pi Agent runtime (`@earendil-works/pi-agent-core` / `@earendil-works/pi-ai`) and keyed by session ID (`/api/assistant/{id}`). It uses the public **`knowledge-tools`** (`Tool.toolDefinition` in [`src/tools/knowledge-tools.ts`](./src/tools/knowledge-tools.ts))—which are also exposed via MCP on port `9007`—to search documents, explore entities/neighborhoods, find paths, and run GraphRAG.
+
+### 5. `WebAssistant` (`HttpRouter`)
+
+Built-in static web chat UI served directly from the Golem HTTP Gateway at **`/assistant`** ([`src/web.ts`](./src/web.ts), [`web/`](./web/)), featuring Durable Streams SSE responses, live tool activity cards, and a Knowledge Base Overview / Top Entities sidebar.
 
 ---
 
@@ -206,36 +223,41 @@ High-throughput query and retrieval interface exposing GraphRAG question answeri
 | `KnowledgeAccessAgent` | `findPaths`          | `POST` | `/api/knowledge/paths`                             | Relational shortest-path search between two entities                |
 | `KnowledgeAccessAgent` | `getOverview`        | `GET`  | `/api/knowledge/overview`                          | Knowledge base statistics & supported sources summary               |
 | `KnowledgeAccessAgent` | `getEntity`          | `GET`  | `/api/knowledge/entities/{id}`                     | Entity metadata, attributes, and known aliases                      |
-| `KnowledgeAccessAgent` | `getEntityDocuments` | `GET`  | `/api/knowledge/entities/{id}/documents`           | Summary list of all documents referencing an entity                 |
-| `KnowledgeAccessAgent` | `getDocument`        | `GET`  | `/api/knowledge/documents/{id}`                    | Raw document content, title, and metadata                           |
+| `KnowledgeAccessAgent`    | `getEntityDocuments` | `GET`  | `/api/knowledge/entities/{id}/documents`           | Summary list of all documents referencing an entity                 |
+| `KnowledgeAccessAgent`    | `getDocument`        | `GET`  | `/api/knowledge/documents/{id}`                    | Raw document content, title, and metadata                           |
+| `KnowledgeAssistantAgent` | `chat`               | `POST` | `/api/assistant/{id}/chat`                         | Synchronous conversational turn with the Pi Agent assistant         |
+| `KnowledgeAssistantAgent` | `chatStream`         | `PUT`  | `/api/assistant/{id}/chat-stream`                  | Durable Streams SSE conversational turn and live tool activity      |
+| `KnowledgeAssistantAgent` | `getHistory`         | `GET`  | `/api/assistant/{id}/history`                      | Retrieve persisted conversation history for a session               |
+| `KnowledgeAssistantAgent` | `clearHistory`       | `POST` | `/api/assistant/{id}/clear-history`                | Clear conversation history for a session                            |
+| `WebAssistant`            | Static UI            | `GET`  | `/assistant`                                       | Built-in web chat UI for `KnowledgeAssistantAgent`                  |
 
 ---
 
 ## Model Context Protocol (MCP) Server
 
-`KnowledgeAccessAgent` is natively exposed as a **Model Context Protocol (MCP) server** with Golem's Streamable HTTP transport on port **`9007`**. Any MCP-compliant client (Claude Desktop, Cursor, MCP Inspector, custom agents) can connect directly to:
+The public **`knowledge-tools`** Golem ToolDefinition ([`src/tools/knowledge-tools.ts`](./src/tools/knowledge-tools.ts)) is exposed via Golem's **Model Context Protocol (MCP)** Streamable HTTP transport on port **`9007`**. Any MCP-compliant client (Claude Desktop, Cursor, MCP Inspector, custom agents) can connect directly to:
 
 ```
 http://localhost:9007/mcp
 ```
 
-### Exposed MCP Tools & Resources
+### Exposed MCP Tools (`knowledge-tools`)
 
-All methods on `KnowledgeAccessAgent` are automatically registered as MCP entities with descriptive prompts and discovery hints:
+All commands on `knowledge-tools` delegate to `KnowledgeAccessAgent` and are registered with descriptive schemas and hints:
 
-| MCP Entity           | Type         | MCP Identifier                            | Description                                                                                  |
-| :------------------- | :----------- | :---------------------------------------- | :------------------------------------------------------------------------------------------- |
-| `search`             | **Tool**     | `KnowledgeAccessAgent-search`             | Search ingested documents using hybrid, semantic vector, or keyword search                   |
-| `searchEntities`     | **Tool**     | `KnowledgeAccessAgent-searchEntities`     | Search knowledge graph entities by name, alias, or keyword                                   |
-| `getTopEntities`     | **Tool**     | `KnowledgeAccessAgent-getTopEntities`     | List top connected hub entities in the knowledge graph sorted by connectivity degree         |
-| `getNeighborhood`    | **Tool**     | `KnowledgeAccessAgent-getNeighborhood`    | Traverse and explore relationships and neighboring entities around an entity                 |
-| `getEntity`          | **Tool**     | `KnowledgeAccessAgent-getEntity`          | Look up an entity's details and properties by its exact ID                                   |
-| `getEntityDocuments` | **Tool**     | `KnowledgeAccessAgent-getEntityDocuments` | Retrieve summary list of all documents associated with an entity                             |
-| `getDocument`        | **Tool**     | `KnowledgeAccessAgent-getDocument`        | Retrieve raw document content and metadata by ID                                             |
-| `graphRag`           | **Tool**     | `KnowledgeAccessAgent-graphRag`           | Execute GraphRAG retrieval returning structured context and synthesized prompt               |
-| `findPaths`          | **Tool**     | `KnowledgeAccessAgent-findPaths`          | Find multi-hop relational paths connecting two entities in the graph                         |
-| `ask`                | **Tool**     | `KnowledgeAccessAgent-ask`                | Ask a natural language question to get a synthesized answer with source citations            |
-| `getOverview`        | **Resource** | `KnowledgeAccessAgent-getOverview`        | Read knowledge base statistics (document, chunk, entity, edge counts, and supported sources) |
+| MCP Command            | Description                                                                   |
+| :--------------------- | :---------------------------------------------------------------------------- |
+| `search-knowledge`     | Search ingested documents using hybrid, semantic vector, or keyword search    |
+| `search-entities`      | Search knowledge graph entities by name, alias, or keyword                    |
+| `get-top-entities`     | List top connected hub entities sorted by connectivity degree                 |
+| `get-entity`           | Look up an entity's details and properties by its exact ID                    |
+| `get-entity-documents` | Retrieve summary list of all documents associated with an entity              |
+| `get-neighborhood`     | Traverse and explore relationships and neighboring entities around an entity  |
+| `find-paths`           | Find multi-hop relational paths connecting two entities in the graph          |
+| `get-document`         | Retrieve raw document content and metadata by ID                              |
+| `graph-rag`            | Execute GraphRAG retrieval returning structured context and formatted prompt  |
+| `ask-knowledge`        | Ask a natural language question to get a synthesized answer with citations    |
+| `get-overview`         | Read knowledge base statistics (document, chunk, entity, and edge counts)     |
 
 ### Client Configuration
 
@@ -423,26 +445,36 @@ httpApi:
       - domain: localhost:9006
         agents:
           KnowledgeAccessAgent: {}
+          KnowledgeAssistantAgent: {}
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
+          WebAssistant: {}
 ```
 
-Routes all agent APIs through a unified HTTP reverse proxy on `http://localhost:9006`.
+Routes all agent APIs and the built-in `WebAssistant` UI (`http://localhost:9006/assistant`) through a unified HTTP reverse proxy on `http://localhost:9006`.
 
 ### 6. Model Context Protocol (MCP) Server Deployment
 
 Configured under `mcp.deployments.local`:
 
 ```yaml
+tools:
+  knowledge-tools:
+    component: golem-kgs-effect:effect-main
+
 mcp:
   deployments:
     local:
       - domain: localhost:9007
-        agents:
-          KnowledgeAccessAgent: {}
+        tools:
+          knowledge-tools:
+            ownerComponent: golem-kgs-effect:effect-main
 ```
 
-Automatically exposes `KnowledgeAccessAgent` as an MCP server with Streamable HTTP transport on port `9007` (`http://localhost:9007/mcp`).
+Exposes `knowledge-tools` as an MCP server with Streamable HTTP transport on port `9007` (`http://localhost:9007/mcp`).
+
+> [!NOTE]
+> **Database Permission Card (`initialCard`):** `components.golem-kgs-effect:effect-main.initialCard` includes `"rdbms(?env) @ ?agent : unanalyzed : database(golem_kg)"` alongside the default grants so PostgreSQL queries using pgvector operators (`<=>`) are authorized by Golem's SQL analyzer.
 
 ### 7. Environment Variables Reference
 
@@ -473,7 +505,7 @@ Automatically exposes `KnowledgeAccessAgent` as an MCP server with Streamable HT
 
 - Node.js >= 20
 - Docker Desktop
-- [Golem CLI](https://learn.golem.cloud/install) >= 1.6.0
+- [Golem CLI](https://learn.golem.cloud/install) >= 1.6.5
 - Ollama with `nomic-embed-text` (embeddings) and `qwen2.5:1.5b` or `llama3.2:3b` (question-answering synthesis):
   ```bash
   ollama pull nomic-embed-text
@@ -481,8 +513,9 @@ Automatically exposes `KnowledgeAccessAgent` as an MCP server with Streamable HT
   ```
 
 > [!TIP]
-> **Using OpenRouter or External Providers:**
-> You can also use any OpenAI-compatible provider like OpenRouter by pointing `LLM_API_BASE` to `https://openrouter.ai/api/v1`, setting `LLM_MODEL` to a model such as `meta-llama/llama-3.2-3b-instruct:free`, and supplying your `LLM_API_KEY`.
+> **Using Gemini, OpenRouter, or Other External Providers:**
+> - **Google Gemini:** Set `LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai`, `LLM_MODEL=gemini-2.5-flash` (or another `gemini-*` model), and your Gemini `LLM_API_KEY`. `KnowledgeAssistantAgent` automatically uses Pi AI's native Google provider for `gemini-*` models, while `KnowledgeAccessAgent.ask` uses the OpenAI-compatible endpoint.
+> - **OpenRouter / OpenAI-compatible:** Point `LLM_API_BASE` to `https://openrouter.ai/api/v1`, set `LLM_MODEL` to e.g. `meta-llama/llama-3.2-3b-instruct:free`, and supply your `LLM_API_KEY`.
 
 ### 1. Start Infrastructure
 
@@ -575,7 +608,9 @@ npm install
 npm run dev
 ```
 
-Open **`http://localhost:5173`** to interact with the Knowledge Graph, Search, and Ask views.
+Open **`http://localhost:5173`** to interact with the **Ask (GraphRAG)**, **AI Assistant**, **Hybrid Search**, and **Knowledge Graph** views.
+
+You can also open the built-in **`WebAssistant`** directly on the Golem HTTP Gateway at **`http://localhost:9006/assistant`**.
 
 ---
 
