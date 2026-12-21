@@ -289,12 +289,14 @@ body {
   white-space: normal;
 }
 
-.markdown-body .md-p {
+.markdown-body .md-p,
+.markdown-body p {
   margin: 0 0 0.6rem 0;
   line-height: 1.6;
 }
 
-.markdown-body .md-p:last-child {
+.markdown-body .md-p:last-child,
+.markdown-body p:last-child {
   margin-bottom: 0;
 }
 
@@ -309,69 +311,86 @@ body {
 }
 
 .markdown-body .md-ul,
-.markdown-body .md-ol {
+.markdown-body .md-ol,
+.markdown-body ul,
+.markdown-body ol {
   margin: 0.4rem 0 0.75rem 1.4rem;
   padding: 0;
 }
 
-.markdown-body .md-ul {
+.markdown-body .md-ul,
+.markdown-body ul {
   list-style-type: disc;
 }
 
-.markdown-body .md-ol {
+.markdown-body .md-ol,
+.markdown-body ol {
   list-style-type: decimal;
 }
 
 .markdown-body .md-ul .md-ul,
 .markdown-body .md-ul .md-ol,
 .markdown-body .md-ol .md-ul,
-.markdown-body .md-ol .md-ol {
+.markdown-body .md-ol .md-ol,
+.markdown-body ul ul,
+.markdown-body ul ol,
+.markdown-body ol ul,
+.markdown-body ol ol {
   margin: 0.2rem 0 0.35rem 1.25rem;
 }
 
-.markdown-body .md-ul .md-ul {
+.markdown-body .md-ul .md-ul,
+.markdown-body ul ul {
   list-style-type: circle;
 }
 
-.markdown-body .md-ul .md-ul .md-ul {
+.markdown-body .md-ul .md-ul .md-ul,
+.markdown-body ul ul ul {
   list-style-type: square;
 }
 
-.markdown-body .md-ol .md-ol {
+.markdown-body .md-ol .md-ol,
+.markdown-body ol ol {
   list-style-type: lower-alpha;
 }
 
-.markdown-body .md-ol .md-ol .md-ol {
+.markdown-body .md-ol .md-ol .md-ol,
+.markdown-body ol ol ol {
   list-style-type: lower-roman;
 }
 
-.markdown-body .md-li {
+.markdown-body .md-li,
+.markdown-body li {
   margin-bottom: 0.35rem;
   line-height: 1.55;
 }
 
-.markdown-body .md-h1 {
+.markdown-body .md-h1,
+.markdown-body h1 {
   font-size: 1.2rem;
   font-weight: 700;
   margin: 0.75rem 0 0.4rem;
   color: #ffffff;
 }
 
-.markdown-body .md-h2 {
+.markdown-body .md-h2,
+.markdown-body h2 {
   font-size: 1.05rem;
   font-weight: 600;
   margin: 0.65rem 0 0.35rem;
   color: #f1f5f9;
 }
 
-.markdown-body .md-h3 {
+.markdown-body .md-h3,
+.markdown-body h3 {
   font-size: 0.95rem;
   font-weight: 600;
   margin: 0.55rem 0 0.3rem;
   color: #e2e8f0;
 }
 
-.markdown-body .md-inline-code {
+.markdown-body .md-inline-code,
+.markdown-body :not(pre) > code {
   background: rgba(15, 23, 42, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 4px;
@@ -381,7 +400,8 @@ body {
   color: #38bdf8;
 }
 
-.markdown-body .md-code-block {
+.markdown-body .md-code-block,
+.markdown-body pre {
   background: rgba(15, 23, 42, 0.9);
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -393,17 +413,20 @@ body {
   color: #f8fafc;
 }
 
-.markdown-body .md-link {
+.markdown-body .md-link,
+.markdown-body a {
   color: #38bdf8;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.markdown-body .md-link:hover {
+.markdown-body .md-link:hover,
+.markdown-body a:hover {
   color: #7dd3fc;
 }
 
-.markdown-body .md-blockquote {
+.markdown-body .md-blockquote,
+.markdown-body blockquote {
   margin: 0.6rem 0 0.8rem 0;
   padding: 0.5rem 0.85rem;
   border-left: 3px solid #f59e0b;
@@ -413,9 +436,29 @@ body {
   color: #fef3c7;
 }
 
-.markdown-body .md-bq-p {
+.markdown-body .md-bq-p,
+.markdown-body blockquote p {
   margin: 0;
   line-height: 1.55;
+}
+
+.markdown-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.6rem 0;
+  font-size: 0.85rem;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border-color);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+.markdown-body th {
+  background: rgba(15, 23, 42, 0.7);
+  color: #ffffff;
 }
 
 .message-row.user .message-content {

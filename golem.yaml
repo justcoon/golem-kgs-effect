@@ -45,7 +45,7 @@ secretDefaults:
           seedUrls:
             - "https://learn.golem.cloud"
           includePatterns:
-            - "/v1.5/"
+            - "/v1.6/"
   test:
     db:
       user: "{{ POSTGRES_USER }}"
@@ -71,7 +71,7 @@ secretDefaults:
           seedUrls:
             - "https://learn.golem.cloud"
           includePatterns:
-            - "/v1.5/"
+            - "/v1.6/"
 
 
 components:

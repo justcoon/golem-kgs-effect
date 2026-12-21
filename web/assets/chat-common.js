@@ -1,5 +1,7 @@
 // @ts-check
 
+import { marked } from "./vendor/marked.esm.js";
+
 /**
  * Shared chat formatting and utilities for Golem Web Clients.
  */
@@ -55,222 +57,24 @@ export function formatTime(isoString) {
   }
 }
 
+const mdRenderer = new marked.Renderer();
+mdRenderer.html = ({ text }) => escapeHtml(text);
+
 /**
- * Renders Markdown formatted text into sanitized HTML.
- * Supports headings, bold/italic, code blocks, inline code, links, blockquotes,
- * and deeply nested unordered/ordered lists.
+ * Renders Markdown formatted text into HTML using marked (with raw HTML escaped).
  * @param {string} md
  * @returns {string}
  */
 export function renderMarkdown(md) {
   if (!md) return "";
-
-  md = cleanMojibake(md);
-
-  // 1. Extract code blocks
-  /** @type {string[]} */
-  const codeBlocks = [];
-  let text = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
-    const placeholder = `@@CODEBLOCK${codeBlocks.length}@@`;
-    codeBlocks.push(`<pre class="md-code-block"><code>${escapeHtml(code.trim())}</code></pre>`);
-    return `\n\n${placeholder}\n\n`;
-  });
-
-  // 2. Extract inline code
-  /** @type {string[]} */
-  const inlineCodes = [];
-  text = text.replace(/`([^`]+)`/g, (_, code) => {
-    const placeholder = `@@INLINECODE${inlineCodes.length}@@`;
-    inlineCodes.push(`<code class="md-inline-code">${escapeHtml(code)}</code>`);
-    return placeholder;
-  });
-
-  // 3. Escape HTML
-  text = escapeHtml(text);
-
-  // 4. Links: [text](url)
-  text = text.replace(
-    /\[([^\]]+)\]\(([^)]+)\)/g,
-    '<a href="$2" class="md-link" target="_blank" rel="noopener noreferrer">$1</a>',
-  );
-
-  // 5. Headings
-  text = text.replace(/^### (.*$)/gim, '\n\n<h3 class="md-h3">$1</h3>\n\n');
-  text = text.replace(/^## (.*$)/gim, '\n\n<h2 class="md-h2">$1</h2>\n\n');
-  text = text.replace(/^# (.*$)/gim, '\n\n<h1 class="md-h1">$1</h1>\n\n');
-
-  // 6. Bold & Italic
-  text = text.replace(/\*\*\*(.*?)\*\*\*/g, "<strong><em>$1</em></strong>");
-  text = text.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/__(.*?)__/g, "<strong>$1</strong>");
-  text = text.replace(/(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)/g, "<em>$1</em>");
-  text = text.replace(/(?<!_)_(?!_)(.*?)(?<!_)_(?!_)/g, "<em>$1</em>");
-
-  // 7. Unordered, Ordered Lists, and Blockquotes (with nested indentation support)
-  const lines = text.split("\n");
-  /** @type {string[]} */
-  const processed = [];
-  let inBq = false;
-  /** @type {Array<{ type: "ul" | "ol"; indent: number; hasOpenLi: boolean }>} */
-  const listStack = [];
-
-  function closeTopLi() {
-    if (listStack.length > 0) {
-      const top = listStack[listStack.length - 1];
-      if (top.hasOpenLi) {
-        if (processed.length > 0 && !processed[processed.length - 1].endsWith("</li>")) {
-          processed[processed.length - 1] += "</li>";
-        } else {
-          processed.push("</li>");
-        }
-        top.hasOpenLi = false;
-      }
-    }
-  }
-
-  function closeList() {
-    if (listStack.length > 0) {
-      closeTopLi();
-      const popped = listStack.pop();
-      if (popped) {
-        processed.push(`</${popped.type}>`);
-        if (listStack.length === 0) {
-          processed.push("");
-        }
-      }
-    }
-  }
-
-  function closeAllLists() {
-    while (listStack.length > 0) {
-      closeList();
-    }
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const ulMatch = line.match(/^(\s*)[*+-]\s+(.*)$/);
-    const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
-    const bqMatch = line.match(/^>\s?(.*)$/);
-
-    if (bqMatch) {
-      closeAllLists();
-      if (!inBq) {
-        processed.push("");
-        processed.push('<blockquote class="md-blockquote">');
-        inBq = true;
-      }
-      processed.push(`  <p class="md-bq-p">${bqMatch[1]}</p>`);
-    } else if (ulMatch || olMatch) {
-      if (inBq) {
-        processed.push("</blockquote>");
-        processed.push("");
-        inBq = false;
-      }
-
-      const indent = (ulMatch ? ulMatch[1] : olMatch[1]).length;
-      const content = ulMatch ? ulMatch[2] : olMatch[2];
-      const type = ulMatch ? "ul" : "ol";
-
-      if (listStack.length === 0) {
-        if (processed.length > 0 && processed[processed.length - 1] !== "") {
-          processed.push("");
-        }
-        processed.push(`<${type} class="md-${type}">`);
-        processed.push(`  <li class="md-li">${content}`);
-        listStack.push({ type, indent, hasOpenLi: true });
-      } else {
-        const currentTop = listStack[listStack.length - 1];
-        if (indent > currentTop.indent) {
-          // Open nested list
-          processed.push(`<${type} class="md-${type}">`);
-          processed.push(`  <li class="md-li">${content}`);
-          listStack.push({ type, indent, hasOpenLi: true });
-        } else if (indent === currentTop.indent) {
-          if (currentTop.type === type) {
-            closeTopLi();
-            processed.push(`  <li class="md-li">${content}`);
-            currentTop.hasOpenLi = true;
-          } else {
-            closeList();
-            processed.push(`<${type} class="md-${type}">`);
-            processed.push(`  <li class="md-li">${content}`);
-            listStack.push({ type, indent, hasOpenLi: true });
-          }
-        } else {
-          // Unwind to matching or lower indent
-          while (listStack.length > 0 && listStack[listStack.length - 1].indent > indent) {
-            closeList();
-          }
-
-          if (listStack.length === 0) {
-            processed.push(`<${type} class="md-${type}">`);
-            processed.push(`  <li class="md-li">${content}`);
-            listStack.push({ type, indent, hasOpenLi: true });
-          } else {
-            const currentTop = listStack[listStack.length - 1];
-            if (currentTop.type !== type || indent > currentTop.indent) {
-              if (currentTop.type !== type) {
-                closeList();
-              }
-              processed.push(`<${type} class="md-${type}">`);
-              processed.push(`  <li class="md-li">${content}`);
-              listStack.push({ type, indent, hasOpenLi: true });
-            } else {
-              closeTopLi();
-              processed.push(`  <li class="md-li">${content}`);
-              currentTop.hasOpenLi = true;
-            }
-          }
-        }
-      }
-    } else {
-      if (inBq) {
-        processed.push("</blockquote>");
-        processed.push("");
-        inBq = false;
-      }
-      if (listStack.length > 0) {
-        closeAllLists();
-        processed.push("");
-      }
-      processed.push(line);
-    }
-  }
-
-  if (inBq) processed.push("</blockquote>");
-  closeAllLists();
-
-  text = processed.join("\n");
-
-  // 8. Paragraphs
-  const blocks = text.split(/\n\s*\n/);
-  text = blocks
-    .map((block) => {
-      block = block.trim();
-      if (!block) return "";
-      if (
-        block.startsWith("<ul") ||
-        block.startsWith("<ol") ||
-        block.startsWith("<blockquote") ||
-        block.startsWith("<h1") ||
-        block.startsWith("<h2") ||
-        block.startsWith("<h3") ||
-        block.startsWith("<pre") ||
-        block.startsWith("@@CODEBLOCK")
-      ) {
-        return block;
-      }
-      return `<p class="md-p">${block.replace(/\n/g, "<br/>")}</p>`;
+  return /** @type {string} */ (
+    marked.parse(cleanMojibake(md), {
+      async: false,
+      breaks: true,
+      gfm: true,
+      renderer: mdRenderer,
     })
-    .filter(Boolean)
-    .join("\n");
-
-  // 9. Restore code blocks & inline code
-  text = text.replace(/@@INLINECODE(\d+)@@/g, (_, idx) => inlineCodes[Number(idx)]);
-  text = text.replace(/@@CODEBLOCK(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)]);
-
-  return text;
+  );
 }
 
 /**
