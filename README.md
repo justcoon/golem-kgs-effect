@@ -28,6 +28,7 @@ flowchart TD
             Assistant["KnowledgeAssistantAgent<br/>(Durable Conversational Pi Agent)"]
             Tools["knowledge-tools<br/>(Public Golem Tools)"]
             WebUI["WebAssistant<br/>(Static Chat UI at /assistant)"]
+            WebFE["WebFrontend<br/>(Built Vue 3 UI at /)"]
         end
     end
 
@@ -38,6 +39,7 @@ flowchart TD
     GW --> Access
     GW --> Assistant
     GW --> WebUI
+    GW --> WebFE
     GW --> S3Worker
     GW --> WebWorker
 
@@ -194,9 +196,10 @@ High-throughput query and retrieval interface exposing GraphRAG question answeri
 
 Durable, snapshotted conversational AI assistant powered by the Pi Agent runtime (`@earendil-works/pi-agent-core` / `@earendil-works/pi-ai`) and keyed by session ID (`/api/assistant/{id}`). It uses the public **`knowledge-tools`** (`Tool.toolDefinition` in [`src/tools/knowledge-tools.ts`](./src/tools/knowledge-tools.ts))—which are also exposed via MCP on port `9007`—to search documents, explore entities/neighborhoods, find paths, and run GraphRAG.
 
-### 5. `WebAssistant` (`HttpRouter`)
+### 5. `WebAssistant` & `WebFrontend` (`HttpRouter`)
 
-Built-in static web chat UI served directly from the Golem HTTP Gateway at **`/assistant`** ([`src/web.ts`](./src/web.ts), [`web/`](./web/)), featuring Durable Streams SSE responses, live tool activity cards, and a Knowledge Base Overview / Top Entities sidebar.
+- **`WebAssistant`**: Built-in static web chat UI served directly from the Golem HTTP Gateway at **`/assistant`** ([`src/web.ts`](./src/web.ts), [`web/`](./web/)), featuring Durable Streams SSE responses, live tool activity cards, and a Knowledge Base Overview / Top Entities sidebar.
+- **`WebFrontend`**: Serves the compiled Vue 3 + Vite application ([`frontend/dist/`](./frontend/dist/)) directly from the Golem HTTP Gateway at **`/`** ([`src/web.ts`](./src/web.ts)).
 
 ---
 
@@ -230,6 +233,7 @@ Built-in static web chat UI served directly from the Golem HTTP Gateway at **`/a
 | `KnowledgeAssistantAgent` | `getHistory`         | `GET`  | `/api/assistant/{id}/history`                      | Retrieve persisted conversation history for a session               |
 | `KnowledgeAssistantAgent` | `clearHistory`       | `POST` | `/api/assistant/{id}/clear-history`                | Clear conversation history for a session                            |
 | `WebAssistant`            | Static UI            | `GET`  | `/assistant`                                       | Built-in web chat UI for `KnowledgeAssistantAgent`                  |
+| `WebFrontend`             | Static UI            | `GET`  | `/`                                                | Built Vue 3 + Vite explorer (Ask, AI Assistant, Search, Graph)      |
 
 ---
 
@@ -449,9 +453,10 @@ httpApi:
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
           WebAssistant: {}
+          WebFrontend: {}
 ```
 
-Routes all agent APIs and the built-in `WebAssistant` UI (`http://localhost:9006/assistant`) through a unified HTTP reverse proxy on `http://localhost:9006`.
+Routes all agent APIs, `WebFrontend` (`http://localhost:9006/`), and `WebAssistant` (`http://localhost:9006/assistant`) through a unified HTTP reverse proxy on `http://localhost:9006`.
 
 ### 6. Model Context Protocol (MCP) Server Deployment
 
@@ -598,9 +603,14 @@ The system includes native OpenTelemetry integration powered by Golem's built-in
 > [!NOTE]
 > **E2E Test Isolation:** When running `./run_e2e_test.sh`, the deployment activates the `test` preset (`pluginsMergeMode: replace`, `plugins: []`), ensuring that automated tests run in complete isolation with zero telemetry overhead or external collector dependencies.
 
-### 5. Start Frontend
+### 5. Access the Frontend & WebAssistant
 
-A Vue 3 + Vite visual explorer is available in [`frontend/`](./frontend/). For a visual walkthrough with screenshots, feature breakdowns, and frontend architecture details, see the [Frontend Documentation](./frontend/README.md).
+[`deploy.sh`](./deploy.sh) automatically builds [`frontend/`](./frontend/) into `frontend/dist/` before running `golem deploy`, so once deployed the full Vue 3 UI (Ask, AI Assistant, Hybrid Search, and Knowledge Graph) is served directly by Golem at:
+
+- **`http://localhost:9006/`** (`WebFrontend`)
+- **`http://localhost:9006/assistant`** (`WebAssistant` standalone chat UI)
+
+For local frontend development with Vite hot-module reloading, you can also run:
 
 ```bash
 cd frontend
@@ -608,9 +618,7 @@ npm install
 npm run dev
 ```
 
-Open **`http://localhost:5173`** to interact with the **Ask (GraphRAG)**, **AI Assistant**, **Hybrid Search**, and **Knowledge Graph** views.
-
-You can also open the built-in **`WebAssistant`** directly on the Golem HTTP Gateway at **`http://localhost:9006/assistant`**.
+and open **`http://localhost:5173`** (see [Frontend Documentation](./frontend/README.md) for details).
 
 ---
 

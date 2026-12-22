@@ -241,6 +241,11 @@ agents:
       - sourcePath: ./web/
         targetPath: /web/
         permissions: read-only
+  WebFrontend:
+    files:
+      - sourcePath: ./frontend/dist/
+        targetPath: /frontend/
+        permissions: read-only
 
 httpApi:
   deployments:
@@ -252,6 +257,7 @@ httpApi:
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
           WebAssistant: {}
+          WebFrontend: {}
     test:
       - domain: localhost:9006
         agents:
@@ -260,6 +266,7 @@ httpApi:
           S3IngestorTaskAgent: {}
           WebIngestorTaskAgent: {}
           WebAssistant: {}
+          WebFrontend: {}
 
 mcp:
   deployments:

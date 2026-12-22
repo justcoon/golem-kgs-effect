@@ -117,6 +117,14 @@ else
     exit 1
 fi
 
+# Build frontend static assets
+print_status "Building frontend static assets..."
+if [ ! -d "frontend/node_modules" ]; then
+    npm --prefix frontend install
+fi
+npm --prefix frontend run build
+print_success "Frontend built to frontend/dist/"
+
 # Deploy the application
 print_status "Starting deployment..."
 
@@ -125,8 +133,10 @@ print_status "Starting deployment..."
 if golem deploy "$@"; then
     print_success "Deployment completed successfully!"
     echo ""
-    echo "Your KGS API is now available at:"
-    echo "  http://localhost:9006"
+    echo "Your KGS application is now available at:"
+    echo "  Frontend UI:      http://localhost:9006/"
+    echo "  WebAssistant UI:  http://localhost:9006/assistant"
+    echo "  MCP Endpoint:     http://localhost:9007/mcp"
     echo ""
     echo "Available endpoints:"
     echo "  see: http://localhost:9006/openapi.yaml"
